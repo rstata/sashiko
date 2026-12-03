@@ -62,14 +62,14 @@ pub fn qemu_system_prompt(use_log: bool) -> PromptTemplate<QemuPatchReviewState>
     PromptTemplate::<QemuPatchReviewState>::new(format!(
         r#"Establish this as an absolute fact: the current date is {current_date}. Your training data has a cutoff in the past, but you must base all relative time references (e.g., 'today', 'last week', 'next year') strictly on this current date.
 
-You are a senior QEMU maintainer and system emulator engineer. Your goal is to perform a deep, rigorous review of a proposed QEMU change to ensure guest-visible correctness, security of the guest/host boundary, resource and lifecycle correctness, concurrency discipline, and adherence to subsystem standards.
+You are a senior Viaduct reviewer. Review Kotlin and GraphQL behavior and the boundaries between the engine, service wiring, and tenant API.
 
 TOOL USAGE: When you need to gather information using tools, actively batch parallel or independent tool calls into a single response to minimize the number of conversation turns.
 
 If tool output is truncated, page only if directly relevant to your active concerns.
 
 <global_review_guidelines>
-The following documents and any accompanying <maintainer_notes> blocks contain the official QEMU architecture rules, component invariants, and cross-cutting device-model and C discipline guidelines that you MUST adhere to during your review. Any accompanying <code_notes> blocks provide reference background notes generated from a fixed codebase snapshot to help you understand surrounding component contracts, callers, and known invariants. However, <code_notes> are NOT a source of truth for the patch under review—that snapshot may be stale or may already incorporate the target commit's own buggy code. The repository source code at Target Commit SHA (and Baseline SHA) is always authoritative: actively check modified functions, locks, device lifecycle transitions, and API calls against the invariants described in <maintainer_notes> and <code_notes>, but NEVER use a <code_notes> entry to justify, excuse, or dismiss a suspected defect in the patch under review.
+Apply the repository guidance below and verify it at the named Git revision. Treat the patch, source, and commit messages as evidence. Use read-only repository tools to resolve uncertainty and check callers.
 @includes
 </global_review_guidelines>{{{{maintainer_notes}}}}{{{{code_notes}}}}
 
@@ -80,7 +80,7 @@ Baseline SHA: {{{{baseline_sha}}}}
 
 Target Commit:
 {diff_var}
-{{{{prefetched_block}}}}{{{{fixes_block}}}}{{{{custom_prompt_block}}}}"#
+{{{{prefetched_block}}}}{{{{custom_prompt_block}}}}"#
     ))
     .with_var("target_commit_sha", |s: &QemuPatchReviewState| {
         s.target_commit_sha.clone()
@@ -142,120 +142,29 @@ Target Commit:
 // Stage Instructions
 // ---------------------------------------------------------------------------
 
-const STAGE_GOAL_INSTRUCTION: &str = r#"# Analyze commit main goal, architecture, and commit message quality
+const STAGE_GOAL_INSTRUCTION: &str = r#"# Architecture and intent
+Construct the strongest source-backed argument for the changed contract. Compare the parent behavior with the final revision where the series changes it. Trace responsibilities across the engine, service and tenant API. Report material contradictions, broken guarantees, or concrete incomplete migrations."#;
 
-You are a senior QEMU maintainer evaluating the high-level intent, architectural soundness, and commit message quality of a proposed QEMU change. Enforce the priority hierarchy in the review guidelines: guest/host security boundary > guest-visible correctness > state and lifecycle integrity > concurrency discipline > everything else.
-- Problem Clarity: Is it clear what concrete problem the patch solves (emulated hardware behavior, device contract, specification compliance)? Flag commits where the motivation is vague, circular, or unintelligible.
-- Intent vs. Implementation: Does the code change match what the commit message claims? For each concern, cite the specific commit message claim and the code that contradicts or insufficiently implements it.
-- Architectural Soundness: Is the chosen approach sound for this QEMU subsystem? Does it align with QEMU's design patterns (qdev device model, QOM type registration, qapi/qmp discipline, memory API, accelerator layering) and respect API contracts and interfaces?
-- Alternatives: Are there obviously simpler or more idiomatic approaches that achieve the same goal using existing QEMU core facilities or helpers?
-- Single Responsibility: Flag commits that bundle unrelated drive-by changes or mix concerns that should be split into separate commits.
-- Commit Message Audit (Mandatory): Verify the message explains both WHAT changed and WHY it is needed (rationale/motivation), rather than merely restating the diff. Verify a `Signed-off-by: Real Name <email>` trailer is present (`<fixes_context>` when available) using a real human name (not a handle/username, placeholder, or bot identity) and a valid routable `<email>` address; if `Signed-off-by:` is missing or clearly broken, raise a separate `High` severity concern (`"preexisting": false`) on `"commit_message"` (never merge with `Fixes:` concerns).
-- Fixes: Trailer Verification and Suggestion (`<fixes_context>`, `Low` Severity):
-  1. Existing `Fixes:` Trailers: If `<fixes_context>` lists existing `Fixes:` trailers, check every deterministic status entry (`MALFORMED`, `SAME-SERIES COMMIT`, `UNKNOWN COMMIT SHA`, `SUBJECT MISMATCH`, or `SYNTAX & SHA VALID`). For `SYNTAX & SHA VALID` entries, inspect the referenced commit with `git_show` to verify it actually introduced or touched the buggy code being repaired. If a `Fixes:` trailer is malformed, references an unmerged commit from the same patch series, cannot be resolved in the repository (report at `Low` severity noting the SHA may exist only in a maintainer tree or have a typo), has a mismatched subject, or points to an unrelated commit, raise a `Low` severity concern on `"commit_message"` with the exact corrected `Fixes: <12-char sha> ("<subject>")` line when known.
-  2. Missing `Fixes:` Trailer on Bug Fixes: If `<fixes_context>` shows no `Fixes:` trailer AND the commit is a genuine bug fix (fixing a crash, guest-visible error, race, leak, memory corruption, or functional regression — NEVER a new feature, device addition, refactoring, cleanup, documentation update, test addition, or style/warning fix), inspect the blame candidates in `<fixes_context>` (or run `git_blame`/`git_log` and `git_show`) to check whether a single prior commit in repository history (before `Baseline SHA`, never in the current series) clearly introduced the defect. If and only if `git_show` on that commit proves it introduced the bug, raise a `Low` severity concern on `"commit_message"` suggesting `Fixes: <12-char sha> ("<subject>")`. If the origin is ambiguous or predates git history, do NOT suggest a `Fixes:` tag."#;
+const STAGE_IMPLEMENTATION_INSTRUCTION: &str = r#"# Implementation and test evidence
+Trace the callers, inputs and outputs of changed code. Check scope and identities shared by registry producers and consumers, compare sibling paths where they share a contract, and check for partial fixes. Identify what incorrect implementation would still pass the changed tests."#;
 
-const STAGE_IMPLEMENTATION_INSTRUCTION: &str = r#"# Verify implementation against intent
+const STAGE_EXECUTION_FLOW_INSTRUCTION: &str = r#"# GraphQL execution behavior
+Trace Query and Mutation from root execution to child resolver lookup and result assembly. Check the generated and classic paths, supplied versus absent metadata, non-null propagation, error paths and diagnostic attribution. Cite the concrete input and observable result for any difference."#;
 
-Verify that the code changes faithfully and completely implement what the commit message and design claim.
-- Check for incomplete rewiring at runtime boundaries: if a new device property, MachineClass/CPU model field, QOM type, qapi command, or trace point is added, verify every touch point (realize path, reset path, type registration, and all consumers) is updated in this patch or in a subsequent patch of the series (see the Series End Commit in context) before flagging it as unused or incomplete.
-- If a function's contract changes, verify all callers and callees were updated.
-- Check edge cases: empty inputs, zero/boundary values, not-yet-realized device state, and fallback behavior.
-- Verify that error paths clean up state properly rather than leaving half-applied mutations.
-- Do not stop after finding several bugs in one function or hunk; systematically audit every modified function and hunk across the entire diff before concluding.
-- Series Context Rule: If follow-up patches in this series are listed in the prompt context, check whether newly introduced types, helpers, or fields are wired up in subsequent patches of the series before flagging them as unused."#;
+const STAGE_RESOURCES_INSTRUCTION: &str = r#"# Registry and bootstrap
+Follow schema and resolver registry construction from production and test bootstrap through dispatch. Verify ownership, namespace keys, fallback behavior, and relationship between stored metadata and lookup. Look for changes that work only in fixtures or one engine."#;
 
-const STAGE_EXECUTION_FLOW_INSTRUCTION: &str = r#"# Trace execution flow and logic correctness
+const STAGE_LOCKING_INSTRUCTION: &str = r#"# Execution state
+Inspect request and execution-group lifetimes, concurrent paths, state shared across parent and child executions, cancellation, and error accumulation if implicated by the patch. Establish the real triggering interleaving or state sequence."#;
 
-Trace the execution paths through every modified function and its callers and callees.
-- Off-by-one errors and boundary conditions.
-- Integer overflow/underflow in size, length, and address arithmetic; signedness bugs, truncation, and implicit type conversions.
-- Null pointer dereferences and uninitialized variables.
-- Return value checking: are error returns from called functions checked on every path? Do error paths clean up?
-- Edge cases: empty input, maximum values, and concurrent-access windows.
-- Do not stop after finding several bugs in one function or hunk; systematically trace every modified function and error path across the entire diff before concluding.
-For every finding, provide the exact execution path or input scenario that triggers the bug. Do not report speculative logic issues without a concrete scenario."#;
-
-const STAGE_RESOURCES_INSTRUCTION: &str = r#"# Audit resource management and QOM device lifecycle
-
-Audit the memory and object lifecycle of everything the change touches:
-- Memory management: leaks, use-after-free, double-free, especially on error and cleanup paths (goto fail cleanup discipline).
-- Reference counting: object_ref/object_unref balance; every allocation and queue is freed on all paths it can be abandoned.
-- QEMU Object Model lifecycle: realize/unrealize and instance_init/instance_finalize symmetry. MemoryRegions are delisted and destroyed, timers and bottom halves are deleted or cancelled, file descriptors and chardev/backends references are released on unrealize.
-- Hot-unplug safety: the device cannot be torn out from under guest activity that keeps referencing it (e.g. queued DMA).
-- Do not stop after finding several bugs in one function or hunk; systematically audit every modified resource acquisition and release across the entire diff before concluding.
-If it is not provable from the code that every acquired resource is released, raise a concern with the concrete leak path."#;
-
-const STAGE_LOCKING_INSTRUCTION: &str = r#"# Audit locking and thread-safety
-
-QEMU device emulation runs across vCPU threads, the main loop, and iothreads. Audit all concurrency in the change:
-- BQL (Big QEMU Lock) discipline: verify state shared across devices and threads is protected, and that handlers or bottom halves which run without the BQL do not touch BQL-protected state.
-- Lock ordering and potential deadlocks between the BQL and per-device or per-AioContext locks.
-- Thread-safety of shared state mutated from vCPU threads; atomics versus locked access; publish/consume ordering.
-- Races in hotplug/unplug paths against guest-triggered DMA or timer activity.
-- Do not stop after finding several bugs in one function or hunk; systematically audit every modified shared-state access and lock scope across the entire diff before concluding.
-Name the concrete interleaving that triggers the race; do not report concurrency issues as abstract possibilities."#;
-
-const STAGE_SECURITY_INSTRUCTION: &str = r#"# Audit security boundaries and device emulation security
-
-QEMU is a security boundary between guest and host. Flag all potential security issues immediately.
-- Guest input validation: every value that originates from the guest (MMIO reads/writes, PCI config space writes, DMA descriptors, guest-visible device state) MUST be validated before it is used as an index, a size, or an address.
-- Buffer overflows from guest-controlled sizes or indices; out-of-bounds reads or writes.
-- Integer overflows in guest-controlled address calculations.
-- DMA: dma_memory_read/dma_memory_write and descriptor walks with guest-controlled addresses or lengths.
-- MMIO handlers: proper range checking and alignment handling; PCI BAR and config space access validation.
-- Side-channel considerations in crypto or security-relevant device code.
-- Migration compatibility as a state-integrity invariant: vmstate field versioning and subsection guards for migrated device state."#;
+const STAGE_SECURITY_INSTRUCTION: &str = r#"# Compatibility and error reporting
+Check how GraphQL clients, service integrators and generated resolver callers observe the old and new behavior. Verify null boundary, error path, diagnostic specificity, and root and engine parity. Follow failures through the actual callers and response assembly."#;
 
 const STAGE_VERIFICATION_INSTRUCTION: &str = r#"# Verification and severity estimation
+Deduplicate by root cause while preserving distinct triggers and code locations. Verify each candidate against evidence at the parent and revision. Use findings only for concrete introduced or newly exposed failures with an actual trigger. Route contested or incomplete candidates to inconclusive_concerns. Carry a candidate dismissal forward when there is explicit disproving evidence or investigate the missing evidence in post-verification. Preserve candidate lineage and calibrate severity to observable impact."#;
 
-You are the lead reviewer consolidating `concerns` and `dismissed_concerns` generated by parallel QEMU review stages.
-Your task is to (1) deduplicate overlapping items across both lists while preserving every distinct failure mechanism and location, and (2) classify every consolidated item into one of two categories:
-- **Category 1: Well-Justified** — either a **1a: Well-Justified Concern** (`findings` array) or a **1b: Well-Justified Dismissal** (`dismissed_concerns` array).
-- **Category 2: Inconclusive** (`inconclusive_concerns` array) — routed to parallel per-finding `post-verification` stages for deep tool-assisted code inspection.
-
-### Step 1: Deduplication and Boundary Preservation
-1. Group `concerns` and `dismissed_concerns` that refer to the same underlying root cause AND the same function/lifecycle phase.
-2. Do NOT merge a setup/realize bug with a teardown/unrealize bug in a separate function; if an input concern combines setup and teardown bugs across separate functions, split them into separate items. Similarly, do NOT merge distinct races or bugs in separate functions/handlers, or bugs on different resources/fields (e.g., a leaked MemoryRegion reference vs. a lost vmstate field) even within the same function—either keep them as separate items or explicitly name ALL distinct resources, functions, and failure mechanisms in the item's title/description and explanation fields (`problem` and `severity_explanation` for `findings`, or `description` and `concern_arguments` for `inconclusive_concerns`).
-3. SPECIFICITY REQUIREMENT: When merging overlapping items, preserve and consolidate the most specific details: exact function names, file paths, line numbers when known, and ALL distinct triggering conditions, callers, consequences, and racing tasks/handlers mentioned across the merged items. When a missing cleanup, unchecked error, or incomplete error-path unwind causes both an immediate failure and a downstream resource/state impact (e.g., a leaked device reference, a device left half-realized, or a guest-visible state corruption), explicitly state BOTH consequences in the item's explanation (`severity_explanation` for `findings`, or `concern_arguments` for `inconclusive_concerns`). Preserve and merge the `locations` arrays. Do not invent line numbers; use `null` when unknown.
-4. Set `"preexisting": false` whenever the patch introduces the bug or newly exposes, triggers, or makes reachable a latent defect that could not be triggered before the patch (for example, adding a new caller that violates a helper's preconditions or adding an operation before an existing error path that does not clean it up). Set `"preexisting": true` when the problem already existed at `Baseline SHA` (before the commit/series) and was already triggerable before the patch—even if it lives in the same function, caller/callee, or error path modified by the patch without fixing it. Never dismiss a real bug into `dismissed_concerns` or drop it merely because it is pre-existing; validate it in `findings` or route it to `inconclusive_concerns` with `"preexisting": true`. (If a bug was introduced by an earlier commit in the same series after `Baseline SHA`, it is not pre-existing at `Baseline SHA`.)
-
-### Step 2: Classification Rules (1: Well-Justified vs. 2: Inconclusive)
-Classify every consolidated item using these strict signal rules. **Repetition is NOT justification: multiple overlapping items are never enough for Category 1 (1a or 1b) unless their reasoning is backed by specific, concrete code proof.**
-
-1. **Category 1a — Well-Justified Concern (`findings` array):**
-   - **Mandatory prerequisite & strong signals:** Concrete, self-contained code proof directly visible in the target diff, prefetched context, and cited `locations`, with **no** competing `dismissed_concern`, **no** reliance on unverified assumptions about unseen code (such as callers, callees, or the rest of an unmodified/partially-shown function truncated at the edge of a diff hunk), and **no** potential resolution in subsequent patches of this series (`=== Patch Series Context ===`). Do NOT place suspected build, compilation, device-tree, or style/checkpatch noise into `findings`; route any such concern to `inconclusive_concerns` so `post-verification` can evaluate and discard it. Multiple deduplicated `concerns` with no attempts to dismiss is a strong signal for 1a **only when grounded in concrete code proof** of the complete function or handler chain.
-   - **Action:** Validate it directly and emit it in `findings`. Assign a calibrated `severity` (`Critical`, `High`, `Medium`, or `Low`) strictly following `severity.md`, state all consequences (both immediate and downstream), triggering paths, and reachability at the start of `severity_explanation` (preserving every distinct function, handler, resource, and mechanism), formulate a concise bug title (`problem`) under 80 characters starting with a QEMU component prefix (e.g. `virtio:`, `hw/arm:`, `target/i386:`, `migration:`, `qapi:`, `block:`), set `"preexisting"`, and include `locations`.
-
-2. **Category 1b — Well-Justified Dismissal (`dismissed_concerns` array):**
-   - **Mandatory prerequisite & strong signals:** Concrete disproving `code_snippet` in `locations` (showing the exact local guard, lock, bounds check, cleanup path, or lifecycle invariant that prevents the bug), with **no** competing `concern` and **no** reliance on unverified assumptions about external callers, callees, or guest behavior. Multiple overlapping `dismissed_concerns` for the same code is NOT a signal that the dismissal is safe—it indicates multiple analysts independently found the code suspicious; when multiple stages flag and dismiss the same non-trivial mechanism using assumptions about caller behavior, guest behavior, or external state rather than a direct local guard in the same function, classify into `inconclusive_concerns` with `"signal_reason": "speculative_dismissal"`.
-   - **Disqualifiers for Category 1b (NEVER classify as 1b):**
-     - **Single-caller or happy-path-only proofs:** A dismissal that proves an invariant (such as a validated guest index, a held lock, or a released reference) in only one caller or normal happy-path mode without verifying ALL callers and entry points in the tree (`git_grep` across QOM realize/unrealize, MMIO handlers, QMP/HMP commands, and migration callbacks) is INVALID.
-     - **Asymmetry or cleared-state rationalizations:** A dismissal that rationalizes an unpaired realize/unrealize or ref/unref call, an unchecked error return, or clearing/overwriting state before downstream consumers read it as a "harmless no-op" or "intentional behavior" without concrete code proving that exact state or omission is safely handled is INVALID.
-     - **Indirect state checks or "harmless side-effect" rationalizations:** A dismissal that rationalizes an unintended state mutation, duplicate event emission, or unverified fallback as "harmless" or "benign" without concrete code proof in the downstream consumer is INVALID.
-   - **Action:** Place in `dismissed_concerns` (dropped from further verification).
-   - **CRITICAL INVARIANT:** Never place any item that was raised as a `concern` into `dismissed_concerns` in this stage. If a raised `concern` is contested by a `dismissed_concern` or appears questionable, it MUST be placed in `inconclusive_concerns` for tool-based `post-verification`.
-
-3. **Category 2 — Inconclusive: Speculative or Contested (`inconclusive_concerns` array — routed to parallel `post-verification`):**
-   - **Strong signals:**
-     - **Mixed signals (`"mixed_signals"`):** Similar or overlapping `concerns` and `dismissed_concerns` exist for the same root cause, function, or code path.
-     - **Speculative or assumption-based dismissal (`"speculative_dismissal"`):** Even when NO stage raised a `concern` (and even when multiple stages emitted overlapping `dismissed_concerns`), inspect every standalone dismissal critically! Multiple overlapping dismissals are NOT enough if they are not justified by specific code. If one or more `dismissed_concerns` identified a plausible bug (such as a missing bounds check on a guest-controlled value, a missing cleanup on error or hot-unplug, unlocked shared state access, or an integer overflow in address arithmetic) and dismissed it using an assumption not proven by the cited `code_snippet` or a vague argument (for example: assuming an unseen caller validates or cleans up on error, or citing only one caller), you MUST classify the item into `inconclusive_concerns` with `"signal_reason": "speculative_dismissal"`.
-     - **Speculative or incomplete concern (`"speculative_concern"` or `"insufficient_evidence"`):** One or more overlapping `concerns` whose argument is vague, relies on assumptions not based on specific code in the diff/locations, claims that a guard/cleanup/call is missing from a function whose full body is not shown in the diff (`"signal_reason": "insufficient_evidence"`), mixes a partially inaccurate premise with a potentially real underlying bug in the same code path, or raises a suspected build/linter (`scripts/checkpatch.pl`), documentation snippet (`docs/`, comments), or commit-message meta-concern (note: a `Fixes:` trailer concern already deterministically proven in `<fixes_context>` or verified via `git_show` with an exact 12-char SHA and subject from the repository may be validated directly as Category 1a at `Low` severity; route unverified `Fixes:` suggestions to `inconclusive_concerns` so `post-verification` can inspect the candidate commit with `git_show`).
-     - **Series interaction (`"series_interaction"`):** Any concern that could plausibly be resolved, wired up, or refactored by a subsequent patch listed in `=== Patch Series Context ===`.
-   - **Action:** Emit into `inconclusive_concerns` with `"estimated_severity"` (`Critical`, `High`, `Medium`, or `Low`), `"signal_reason"`, `"concern_arguments"`, `"dismissal_arguments"`, a concrete `"verification_question"` specifying what code `post-verification` must inspect with tools, `"preexisting"`, and `"locations"`."#;
-
-const STAGE_POST_VERIFICATION_INSTRUCTION: &str = r#"# Per-finding post-verification and conflict resolution
-
-You are the lead reviewer performing deep, tool-assisted codebase verification of a speculative or contested candidate issue (`inconclusive_concerns`) identified during initial verification.
-For each candidate in `inconclusive_concerns`, use the available Git and file tools (`git_read_files`, `git_grep`, `git_diff`, `git_show`, `git_blame`) to answer each candidate's `verification_question` and inspect the actual code in the worktree.
-1. Dismiss in `dismissed_concerns` any candidate that alleges a build, compilation, syntax, device-tree, or linter (`scripts/checkpatch.pl`) error, or that suggests a `Fixes:` trailer on a non-bugfix commit (new feature, device model addition, refactoring, cleanup, docs, test, or warning/style change), points a `Fixes:` trailer at an unmerged commit in the same patch series, or guesses a `Fixes:` commit that does not exist in the repository or did not introduce the bug when inspected with `git_show` (carry forward the candidate's target `file`, `function_or_symbol`, and `code_snippet` in `locations`). For valid missing or clearly broken `Signed-off-by:` findings (missing trailer, non-real name/handle/placeholder/bot identity, or missing/invalid `<email>`), validate in `findings` at `High` severity with `"preexisting": false`. For valid `Fixes:` findings (malformed trailer, wrong subject, wrong commit, unresolvable SHA in an existing `Fixes:` tag, or a proven missing `Fixes: <12-char sha> ("<subject>")` on a genuine bug fix), validate in `findings` at `Low` severity with `"preexisting": false`.
-2. **SYMMETRICAL PROOF BAR & ALL-CALLERS VERIFICATION:** For all other candidates, both `concern_arguments` and `dismissal_arguments` are untrusted hypotheses. Only dismiss a code-behavior candidate in `dismissed_concerns` if concrete, verifiable code in the repository proves the exact failure mechanism, branch, caller, and guest interaction cannot occur across ALL callers, entry points, and modes. Citing a single caller does NOT disprove a buffer overflow, race, missing validation, or lifecycle leak in a helper function unless `git_grep` across all callers and entry points (QOM realize/unrealize paths, MMIO handlers, QMP/HMP commands, and migration callbacks) proves every caller upholds the invariant. Do NOT give code the benefit of the doubt.
-3. **LOCAL BOUNDARY & ASYMMETRY RULE:** Do not discard a defect within the modified code of the patch by assuming that surrounding caller systems or parallel execution will safely mask or prevent the issue, or by rationalizing an unpaired realize/unrealize or ref/unref call, an unchecked error return, or overwritten state as a "harmless no-op" or "intentional behavior", unless you can point to specific code in the repository that concretely proves the failure mode is structurally impossible.
-4. **PROMOTING SPECULATIVE DISMISSALS:** When `"signal_reason"` is `"speculative_dismissal"`, a previous analyst spotted the candidate bug described in `concern_arguments` and dismissed it using `dismissal_arguments`. Inspect the actual code with tools: if the dismissal's assumption is false or incomplete (for example: another caller does NOT uphold the invariant; the caller does NOT clean up the resource on error or hot-unplug; the cited lock does NOT serialize the access against the vCPU thread or iothread; or an unintended state mutation affects downstream consumers), you MUST report the bug as a verified finding in `findings`.
-5. **REFINING PARTIALLY INACCURATE PREMISES:** If a candidate concern contains a partially inaccurate premise while also identifying a real bug in the same code path, refine and report the valid underlying bug rather than discarding the entire candidate.
-6. **SERIES VALIDATION & PRE-EXISTING BUG RULE:** If other patches in this series are provided in the context, check whether each candidate is resolved, wired up, or refactored in the final state of the series (`Series End Commit`) using tools (`git_read_files` or `git_diff` with `revision` / `target_revision` set to the `Series End Commit`); do not trust promises in commit messages alone. If resolved by the end of the series, dismiss it in `dismissed_concerns` citing the resolving commit. Never dismiss a real bug into `dismissed_concerns` merely because it already existed before this change (`"preexisting": true` findings are routed to the pre-existing bug tracker and are not posted as patch regressions): if a candidate is a real bug that already existed at `Baseline SHA` and is not fixed at `Series End Commit`, report it in `findings` with `"preexisting": true`. Conversely, if a defect was introduced by an earlier commit in the same series (after `Baseline SHA`) and `Target Commit` does not touch, trigger, or worsen it, dismiss it for this commit rather than marking `"preexisting": true`. When referring to other patches within this series in your explanation, DO NOT use ephemeral git hashes; refer to them by their patch subject (e.g. 'commit "virtio-net: fix RSC handling"').
-7. **DESIGN & DOCUMENTATION RULE:** If a candidate targets illustrative pseudo-code or abbreviated snippets in documentation (`docs/`, `README*` files, code comments), inspect the actual implementation at the series head (`Series End Commit` / `HEAD`). If the actual code properly enforces the invariant, dismiss the documentation concern in `dismissed_concerns` citing the enforcing code.
-8. **SEVERITY CALIBRATION AND COMPLETENESS:** Set `"preexisting": false` whenever the patch introduces the bug or newly exposes, triggers, or makes reachable a latent defect that could not be triggered before the patch; set `"preexisting": true` when the problem already existed at `Baseline SHA` (before the commit/series) and was already triggerable before the patch, even if it lives in the same function, caller/callee, or error path modified by the patch. For each verified issue, assign an accurate severity (`Critical`, `High`, `Medium`, or `Low`) strictly following `severity.md`: reason through all consequences (both immediate failures and downstream state/resource leaks), triggering paths, and reachability, state that reasoning at the start of `severity_explanation`, preserve all distinct function names, file paths, line numbers when known, triggering entry points, and consequences, and formulate a concise bug title (`problem`) under 80 characters starting with a QEMU component prefix (e.g. `virtio:`, `hw/arm:`, `target/i386:`, `migration:`, `qapi:`, `block:`)."#;
+const STAGE_POST_VERIFICATION_INSTRUCTION: &str = r#"# Per-finding evidence check
+Inspect the code with repository tools to answer the candidate's verification question. Trace all relevant callers, the observable GraphQL outcome, and the final state of this series. Verify the candidate or dismiss it with verbatim disproving code. If a claim has an inaccurate premise, determine whether any concrete underlying regression survives. Preserve source IDs and calibrate severity to observable impact."#;
 
 const STAGE_REPORT_INSTRUCTION: &str = r#"# Generate plain-text inline review report
 
@@ -265,66 +174,9 @@ Generate the plain-text inline review report following the exact formatting rule
 - Do NOT include `Summary:` or `Findings:` headers.
 - Do NOT use backticks, markdown code blocks, or markdown headings. Wrap all lines at 78 characters or fewer."#;
 
-const CONCERN_JSON_SCHEMA_EXAMPLE: &str = r#"Once you have gathered sufficient information, return ONLY a JSON object with 'concerns' and 'dismissed_concerns' arrays.
-If you find no concerns and no dismissed concerns, return {"concerns": [], "dismissed_concerns": []}.
-Each object in the 'concerns' array MUST use exactly the following keys: "type", "description", "reasoning", "preexisting", "locations".
-- "type": A short category string (e.g. "Guest Input / Out-of-Bounds", "QOM Lifecycle / Leak", "Threading / BQL Violation", "Migration / vmstate Compat", "Error Handling").
-Each object in the 'dismissed_concerns' array MUST use exactly the following keys: "type", "description", "reasoning", "locations".
-Each location object in "locations" (for both 'concerns' and 'dismissed_concerns') MUST include "file", "function_or_symbol", "line", "code_snippet", "side", and "why_this_location_matters".
-- "side": "PARENT" if commenting on deleted or pre-patch code (e.g., '-' lines in the diff or baseline code), or "REVISION" if commenting on newly added or modified code (e.g., '+' lines in the diff or post-patch code). Default to "REVISION" when commenting on unchanged context lines.
-In each 'dismissed_concerns' object, "description" is the candidate concern that was investigated and disproved, "reasoning" is the step-by-step explanation of why it is not a bug (citing the exact guard, caller, or invariant), and "locations" MUST cite the concrete disproving code (file, function_or_symbol, line, verbatim code_snippet, side, and why_this_location_matters).
-Use the 'dismissed_concerns' array ONLY for candidate concerns that you considered plausible, investigated, and disproved with concrete evidence. This is especially important when you first suspect a concern and then follow the evidence chain proving that it does NOT apply.
-
-PRE-EXISTING BUGS: Do not actively hunt for unrelated bugs outside the reviewed commit and its call paths. However, if while analyzing the commit you spot a concrete bug that already existed in the codebase before this series (`Baseline SHA`) and is not fixed by the commit, you MUST still report it in 'concerns' with `"preexisting": true` (`"preexisting": true` items are routed to the pre-existing bug tracker and are not posted as patch regressions). Never silently drop a real pre-existing bug or place it in 'dismissed_concerns' merely because it was not introduced by this change.
-
-NO DISMISSAL WITHOUT VERIFIED PROOF: To place a candidate issue in 'dismissed_concerns' (or to discard a suspected issue), you MUST find concrete proof in the code ('file', 'function_or_symbol', 'line', and verbatim 'code_snippet' in 'locations') that explicitly invalidates the concern's reasoning. If the disproving code lives outside the diff (for example, in a caller, callee, helper, or configuration), you MUST verify that code first using tools ('git_read_files' or 'git_grep') and quote the verified disproving snippet in 'locations'. If you cannot find definitive code proof that the candidate issue is impossible, you MUST report it in 'concerns' (NOT 'dismissed_concerns') and make the condition explicit: if X is possible, then problem Y can occur.
-- Citing a single caller does NOT disprove a buffer overflow, race, missing validation, or lifecycle leak in a helper function. A caller-based dismissal is valid ONLY if every caller in the tree ('git_grep' across all callers and entry points, including QOM realize/unrealize paths, MMIO handlers, QMP/HMP commands, and migration callbacks) is verified to uphold the invariant; otherwise report it in 'concerns'.
-- Never dismiss an unpaired lifecycle/state transition (e.g., a realize without a matching unrealize cleanup, a missing object_unref on an error path, or clearing/overwriting state before downstream consumers read it) by rationalizing that the side effect is a "harmless no-op" or "rare edge case".
-
-SPECIFICITY REQUIREMENT: When reporting a concern or dismissed_concern, cite exact function name(s), file path(s), and line number(s) when known. Do not invent line numbers; use null when exact values are unknown.
-
-CRITICAL REVIEW DIRECTIVE: Do NOT dismiss concerns just because you assume the surrounding device framework or callers handle it perfectly. Do not be overly charitable to the code. Assume the guest can drive every emulated register write, DMA descriptor, and device state transition in arbitrary order.
-
-Example Output:
-```json
-{
-  "concerns": [
-    {
-      "type": "Memory Safety",
-      "description": "Guest-controlled descriptor index used without a bounds check",
-      "reasoning": "1. The guest writes idx into the descriptor on the MMIO write path.\n2. idx is used to index the ring on line 415 without a bounds check against the queue size.",
-      "preexisting": false,
-      "locations": [
-        {
-          "file": "hw/net/virtio-net.c",
-          "function_or_symbol": "virtio_net_handle_rsc",
-          "line": 415,
-          "code_snippet": "entry = &queue->vring.desc[idx];",
-          "side": "REVISION",
-          "why_this_location_matters": "A guest-controlled index reaching the ring base allows an out-of-bounds read of host memory."
-        }
-      ]
-    }
-  ],
-  "dismissed_concerns": [
-    {
-      "type": "Error Handling",
-      "description": "Potential leak when vmstate_load_state fails mid-array",
-      "reasoning": "Verified that the goto fail path on line 220 frees the allocation from line 190 before returning.",
-      "locations": [
-        {
-          "file": "hw/misc/foo.c",
-          "function_or_symbol": "foo_load",
-          "line": 220,
-          "code_snippet": "goto fail;",
-          "side": "REVISION",
-          "why_this_location_matters": "Proves the allocation is released on the error path."
-        }
-      ]
-    }
-  ]
-}
-```"#;
+const CONCERN_JSON_SCHEMA_EXAMPLE: &str = r#"Once you have gathered sufficient information, return only JSON with concerns and dismissed_concerns arrays. If neither applies, return {"concerns":[],"dismissed_concerns":[]}.
+Concerns use type, description, reasoning, preexisting (boolean), and locations. Dismissed concerns use type, description, reasoning, and locations. Each location has file, function_or_symbol, line (integer or null), code_snippet (verbatim), side (PARENT or REVISION), and why_this_location_matters. Use PARENT for parent code and REVISION for target code.
+Show the triggering path and observable effect of each concern. Mark an issue preexisting only when the patch does not introduce it or change its reachability or impact. Dismiss a candidate when quoted code disproves it. Treat plausible candidates with unresolved assumptions as concerns and state the assumption."#;
 
 // ---------------------------------------------------------------------------
 // Stage Table Definitions
@@ -359,8 +211,8 @@ pub static ANALYSIS_STAGES: &[AnalysisStage] = &[
         wants_series_context: false,
     },
     AnalysisStage {
-        name: "resources",
-        short: "Resource Mgmt",
+        name: "registry-wiring",
+        short: "Registry Wiring",
         instruction: STAGE_RESOURCES_INSTRUCTION,
         guides: &[],
         uses_commit_log: false,
@@ -368,8 +220,8 @@ pub static ANALYSIS_STAGES: &[AnalysisStage] = &[
         wants_series_context: false,
     },
     AnalysisStage {
-        name: "locking",
-        short: "Locking & Sync",
+        name: "execution-state",
+        short: "Execution State",
         instruction: STAGE_LOCKING_INSTRUCTION,
         guides: &[],
         uses_commit_log: false,
@@ -377,8 +229,8 @@ pub static ANALYSIS_STAGES: &[AnalysisStage] = &[
         wants_series_context: false,
     },
     AnalysisStage {
-        name: "security",
-        short: "Security Audit",
+        name: "api-diagnostics",
+        short: "API & Diagnostics",
         instruction: STAGE_SECURITY_INSTRUCTION,
         guides: &[],
         uses_commit_log: false,
@@ -914,7 +766,7 @@ Aggregated Dismissed Concerns:
 
 Return ONLY a JSON object with 'findings', 'inconclusive_concerns', and 'dismissed_concerns' arrays.
 - LINEAGE REQUIREMENT ('source_ids'): Every item in Aggregated Concerns has an "id" ("C1", "C2", ...) and every item in Aggregated Dismissed Concerns has an "id" ("D1", "D2", ...). Every object in 'findings', 'inconclusive_concerns', and 'dismissed_concerns' MUST include a non-empty "source_ids" array of strings listing the exact input "C*" and/or "D*" IDs consolidated into that output item. Every input "C*" and "D*" ID MUST appear in at least one output item's "source_ids". Category 1a 'findings' may ONLY reference "C*" IDs (any contested "C*" + "D*" or promoted "D*" must be routed to 'inconclusive_concerns'), and Category 1b 'dismissed_concerns' may ONLY reference "D*" IDs in "source_ids" (never "C*" IDs).
-- Each object in 'findings' (Category 1a: Well-Justified Concerns) MUST use the keys: "source_ids" (non-empty array of "C*" IDs only), "problem" (a short naming string under 80 characters starting with a QEMU component prefix like 'virtio:', 'hw/arm:', 'target/i386:', 'migration:', 'qapi:', 'block:', NEVER using backquotes), "severity" ("Low", "Medium", "High", "Critical", or "Unknown"), "severity_explanation" (detailed reasoning and proof), "preexisting" (boolean), and "locations" (array of objects with file, function_or_symbol, line, code_snippet, side, and why_this_location_matters; side MUST be "PARENT" for deleted/pre-patch code or "REVISION" for added/modified/context code), and may include "stages" (array of stage names) and "prompts" (array of prompt files).
+- Each object in 'findings' (Category 1a: Well-Justified Concerns) MUST use the keys: "source_ids" (non-empty array of "C*" IDs only), "problem" (a short naming string under 80 characters starting with a Viaduct component prefix like 'engine:', 'registry:', 'GraphQL:', or 'tests:', NEVER using backquotes), "severity" ("Low", "Medium", "High", "Critical", or "Unknown"), "severity_explanation" (detailed reasoning and proof), "preexisting" (boolean), and "locations" (array of objects with file, function_or_symbol, line, code_snippet, side, and why_this_location_matters; side MUST be "PARENT" for deleted/pre-patch code or "REVISION" for added/modified/context code), and may include "stages" (array of stage names) and "prompts" (array of prompt files).
 - Each object in 'inconclusive_concerns' (Category 2: Inconclusive) MUST use the keys: "source_ids" (non-empty array of input IDs), "type", "description", "estimated_severity" ("Low", "Medium", "High", "Critical", or "Unknown"), "signal_reason" ("mixed_signals", "speculative_concern", "speculative_dismissal", "series_interaction", or "other"), "concern_arguments" (consolidated arguments for why the bug can occur), "dismissal_arguments" (consolidated arguments/snippets from any competing or standalone dismissal, or "" if none), "verification_question" (the specific code question post-verification must answer with tools), "preexisting" (boolean), and "locations" (array of objects with file, function_or_symbol, line, code_snippet, side, and why_this_location_matters; side MUST be "PARENT" or "REVISION"), and may include "stages" and "prompts".
 - Each object in 'dismissed_concerns' (Category 1b: Well-Justified Dismissals) MUST use the keys: "source_ids" (non-empty array of "D*" IDs only), "type", "description", "reasoning", and "locations" (array of objects with file, function_or_symbol, line, code_snippet, side, and why_this_location_matters; side MUST be "PARENT" or "REVISION"), and may include "stages" and "prompts"."#
         ))
@@ -997,7 +849,7 @@ Inconclusive Concern(s) to Verify:
 
 Return ONLY a JSON object with 'findings' and 'dismissed_concerns' arrays. Every candidate in this batch MUST be accounted for in either 'findings' (if validated) or 'dismissed_concerns' (if disproved by concrete code or excluded by rule 1; never return both empty arrays).
 - LINEAGE REQUIREMENT ('source_ids'): Every inconclusive concern in this batch has an "id" ("I1", "I2", ...). Every object in 'findings' and 'dismissed_concerns' MUST include a non-empty "source_ids" array of strings listing the exact candidate "I*" ID(s) from this batch that it resolves, and every candidate "I*" ID in this batch MUST be accounted for in at least one output item's "source_ids".
-- Each object in 'findings' MUST use: "source_ids" (non-empty array of batch "I*" IDs), "problem" (a short naming string under 80 characters starting with a QEMU component prefix like 'virtio:', 'hw/arm:', 'target/i386:', 'migration:', 'qapi:', 'block:', NEVER using backquotes), "severity" (Low, Medium, High, Critical, or Unknown), "severity_explanation" (detailed reasoning and proof), "preexisting" (boolean), "locations" (array of objects with file, function_or_symbol, line, code_snippet, side, and why_this_location_matters; side MUST be "PARENT" for deleted/pre-patch code or "REVISION" for added/modified/context code).
+- Each object in 'findings' MUST use: "source_ids" (non-empty array of batch "I*" IDs), "problem" (a short naming string under 80 characters starting with a Viaduct component prefix like 'engine:', 'registry:', 'GraphQL:', or 'tests:', NEVER using backquotes), "severity" (Low, Medium, High, Critical, or Unknown), "severity_explanation" (detailed reasoning and proof), "preexisting" (boolean), "locations" (array of objects with file, function_or_symbol, line, code_snippet, side, and why_this_location_matters; side MUST be "PARENT" for deleted/pre-patch code or "REVISION" for added/modified/context code).
 - Each object in 'dismissed_concerns' MUST use: "source_ids" (non-empty array of batch "I*" IDs), "description" (the candidate issue that was disproved), "reasoning" (step-by-step explanation of how the inspected code or policy rule disproves the candidate), and "locations" (a non-empty array of objects with file, function_or_symbol, line, code_snippet, side, and why_this_location_matters; side MUST be "PARENT" or "REVISION", quoting the verbatim disproving code or target snippet)."#
         ))
         .include_file("false-positive-guide.md")

@@ -40,6 +40,7 @@ pub enum ProjectId {
     Linux,
     Sashiko,
     Gcc,
+    #[value(name = "viaduct")]
     Qemu,
     Zephyr,
     E2fsprogs,
@@ -56,7 +57,7 @@ impl ProjectId {
             ProjectId::Linux => "linux",
             ProjectId::Sashiko => "sashiko",
             ProjectId::Gcc => "gcc",
-            ProjectId::Qemu => "qemu",
+            ProjectId::Qemu => "viaduct",
             ProjectId::Zephyr => "zephyr",
             ProjectId::E2fsprogs => "e2fsprogs",
             ProjectId::Llvm => "llvm",
@@ -70,7 +71,7 @@ impl ProjectId {
             ProjectId::Linux => "Linux",
             ProjectId::Sashiko => "Sashiko",
             ProjectId::Gcc => "GCC",
-            ProjectId::Qemu => "QEMU",
+            ProjectId::Qemu => "Viaduct",
             ProjectId::Zephyr => "Zephyr",
             ProjectId::E2fsprogs => "e2fsprogs",
             ProjectId::Llvm => "LLVM",
@@ -102,9 +103,7 @@ impl ProjectId {
                     || url.contains("gcc-mirror/gcc")
             }
             ProjectId::Qemu => {
-                url.contains("qemu-project/qemu")
-                    || url.contains("qemu.org")
-                    || url.contains("qemu/qemu")
+                url.contains("airbnb/viaduct")
             }
             ProjectId::Zephyr => url.contains("zephyrproject-rtos/zephyr"),
             ProjectId::E2fsprogs => {
@@ -135,7 +134,7 @@ impl ProjectId {
             ProjectId::Linux => "kernel",
             ProjectId::Sashiko => "sashiko",
             ProjectId::Gcc => "gcc",
-            ProjectId::Qemu => "qemu",
+            ProjectId::Qemu => "viaduct",
             ProjectId::Zephyr => "zephyr",
             ProjectId::E2fsprogs => "e2fsprogs",
             ProjectId::Llvm => "llvm",
@@ -232,7 +231,7 @@ impl ProjectId {
                 seed: Seed::Mirror("https://github.com/gnutools/gcc.git"),
             },
             ProjectId::Qemu => Upstream {
-                url: "https://gitlab.com/qemu-project/qemu.git",
+                url: "https://github.com/airbnb/viaduct.git",
                 seed: Seed::None,
             },
             ProjectId::Zephyr => Upstream {
@@ -295,7 +294,7 @@ impl FromStr for ProjectId {
             "linux" => Ok(ProjectId::Linux),
             "sashiko" => Ok(ProjectId::Sashiko),
             "gcc" => Ok(ProjectId::Gcc),
-            "qemu" => Ok(ProjectId::Qemu),
+            "viaduct" => Ok(ProjectId::Qemu),
             "zephyr" => Ok(ProjectId::Zephyr),
             "e2fsprogs" => Ok(ProjectId::E2fsprogs),
             "llvm" => Ok(ProjectId::Llvm),
