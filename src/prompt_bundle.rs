@@ -159,6 +159,15 @@ pub fn binutils_gdb_severity_guide() -> &'static str {
         .expect("binutils-gdb/severity.md must exist in prompt bundle")
 }
 
+/// Returns the compiled-in content of `viaduct/severity.md`.
+pub fn viaduct_severity_guide() -> &'static str {
+    PROMPT_BUNDLE_FILES
+        .iter()
+        .find(|(path, _)| *path == "viaduct/severity.md")
+        .and_then(|(_, bytes)| std::str::from_utf8(bytes).ok())
+        .expect("viaduct/severity.md must exist in prompt bundle")
+}
+
 /// Returns the compiled-in severity guide for `project`.
 pub fn severity_guide(project: ProjectId) -> &'static str {
     match project {
@@ -170,6 +179,7 @@ pub fn severity_guide(project: ProjectId) -> &'static str {
         ProjectId::E2fsprogs => e2fsprogs_severity_guide(),
         ProjectId::Llvm => llvm_severity_guide(),
         ProjectId::BinutilsGdb => binutils_gdb_severity_guide(),
+        ProjectId::Viaduct => viaduct_severity_guide(),
     }
 }
 
@@ -508,6 +518,34 @@ mod tests {
             assert!(
                 PROMPT_BUNDLE_FILES.iter().any(|(p, _)| *p == path),
                 "missing e2fsprogs framing file in bundle: {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_viaduct_prompt_bundle_integrity() {
+        let guide = viaduct_severity_guide();
+        assert!(guide.contains("# Severity Levels"));
+        assert!(guide.contains("GraphQL"));
+        assert_eq!(severity_guide(ProjectId::Viaduct), viaduct_severity_guide());
+
+        let required_framing = [
+            "viaduct/review-core.md",
+            "viaduct/severity.md",
+            "viaduct/false-positive-guide.md",
+            "viaduct/inline-template.md",
+            "viaduct/maintainers/general.md",
+            "viaduct/maintainers/engine.md",
+            "viaduct/maintainers/runtime2.md",
+            "viaduct/maintainers/tenant-api.md",
+            "viaduct/maintainers/service-bootstrap.md",
+            "viaduct/maintainers/build-deps.md",
+            "viaduct/maintainers/tenant-modules.md",
+        ];
+        for path in required_framing {
+            assert!(
+                PROMPT_BUNDLE_FILES.iter().any(|(p, _)| *p == path),
+                "missing viaduct framing file in bundle: {path}"
             );
         }
     }

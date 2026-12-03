@@ -112,18 +112,23 @@ impl LlmTool<SashikoToolContext> for GitGrepTool {
 
         cmd.arg("-e").arg(pattern).arg(revision);
 
-        if let Some(p) = path_str
-            && p != "."
-            && !p.is_empty()
-        {
-            cmd.arg("--");
-            for pathspec in p.split_whitespace() {
-                if pathspec.starts_with('-') {
-                    return Err(anyhow!("Invalid path parameter: {}", pathspec));
+        const VIADUCT_ROOTS: [&str; 2] = ["common/viaduct", "projects/viaduct"];
+        cmd.arg("--");
+        let pathspecs = path_str
+            .unwrap_or_default()
+            .split_whitespace()
+            .filter(|part| *part != ".")
+            .collect::<Vec<_>>();
+        if pathspecs.is_empty() {
+            cmd.args(VIADUCT_ROOTS);
+        } else {
+            for pathspec in pathspecs {
+                if !VIADUCT_ROOTS.iter().any(|root| {
+                    pathspec == *root || pathspec.strip_prefix(root).is_some_and(|rest| rest.starts_with('/'))
+                }) {
+                    return Err(anyhow!("Search path must be under common/viaduct or projects/viaduct: {}", pathspec));
                 }
-                if pathspec != "." {
-                    validate_path(pathspec, &context.worktree_path)?;
-                }
+                validate_path(pathspec, &context.worktree_path)?;
                 cmd.arg(pathspec);
             }
         }

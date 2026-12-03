@@ -159,6 +159,7 @@ impl BugWorker {
             crate::project::ProjectId::E2fsprogs => "sashiko:e2fsprogs_bug",
             crate::project::ProjectId::Llvm => "sashiko:llvm_bug",
             crate::project::ProjectId::BinutilsGdb => "sashiko:binutils_gdb_bug",
+            crate::project::ProjectId::Viaduct => "sashiko:viaduct_bug",
         };
         self.db = Arc::new(self.db.with_bug_actor("system", bug_tool, None));
         self
@@ -600,6 +601,7 @@ impl BugWorker {
             crate::project::ProjectId::E2fsprogs => "sashiko:e2fsprogs_bug:security_eval",
             crate::project::ProjectId::Llvm => "sashiko:llvm_bug:security_eval",
             crate::project::ProjectId::BinutilsGdb => "sashiko:binutils_gdb_bug:security_eval",
+            crate::project::ProjectId::Viaduct => "sashiko:viaduct_bug:security_eval",
         }
     }
 
@@ -1057,6 +1059,7 @@ impl BugWorker {
             crate::project::ProjectId::E2fsprogs => "sashiko:e2fsprogs_bug",
             crate::project::ProjectId::Llvm => "sashiko:llvm_bug",
             crate::project::ProjectId::BinutilsGdb => "sashiko:binutils_gdb_bug",
+            crate::project::ProjectId::Viaduct => "sashiko:viaduct_bug",
         };
         let actor = if !bug.reporter.is_empty() {
             bug.reporter.as_str()

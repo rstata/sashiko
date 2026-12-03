@@ -978,6 +978,11 @@ fn release_tag_display_label(project: crate::project::ProjectId, tag: &str) -> O
             let rest = rest.strip_suffix("-release")?;
             is_two_part_version(rest).then(|| tag.to_string())
         }
+        // The OSS mirror tags releases as `v<major>.<minor>.<patch>`.
+        ProjectId::Viaduct => {
+            let rest = tag.strip_prefix('v')?;
+            parse_three_part_version(rest).map(|_| tag.to_string())
+        }
     }
 }
 

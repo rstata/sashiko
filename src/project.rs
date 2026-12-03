@@ -46,6 +46,7 @@ pub enum ProjectId {
     Llvm,
     #[serde(rename = "binutils-gdb")]
     BinutilsGdb,
+    Viaduct,
 }
 
 impl ProjectId {
@@ -61,6 +62,7 @@ impl ProjectId {
             ProjectId::E2fsprogs => "e2fsprogs",
             ProjectId::Llvm => "llvm",
             ProjectId::BinutilsGdb => "binutils-gdb",
+            ProjectId::Viaduct => "viaduct",
         }
     }
 
@@ -75,6 +77,7 @@ impl ProjectId {
             ProjectId::E2fsprogs => "e2fsprogs",
             ProjectId::Llvm => "LLVM",
             ProjectId::BinutilsGdb => "binutils-gdb",
+            ProjectId::Viaduct => "Viaduct",
         }
     }
 
@@ -85,7 +88,8 @@ impl ProjectId {
             | ProjectId::Gcc
             | ProjectId::Qemu
             | ProjectId::E2fsprogs
-            | ProjectId::BinutilsGdb => "master",
+            | ProjectId::BinutilsGdb
+            | ProjectId::Viaduct => "master",
             ProjectId::Sashiko | ProjectId::Zephyr | ProjectId::Llvm => "main",
         }
     }
@@ -118,6 +122,11 @@ impl ProjectId {
                     || url.contains("llvm.org/git/llvm")
             }
             ProjectId::BinutilsGdb => url.contains("binutils-gdb"),
+            // The OSS mirror on GitHub, or the treehouse monorepo that hosts
+            // `projects/viaduct/` on GitHub Enterprise.
+            ProjectId::Viaduct => {
+                url.contains("airbnb/viaduct") || url.contains("airbnb/treehouse")
+            }
         }
     }
 
@@ -140,6 +149,7 @@ impl ProjectId {
             ProjectId::E2fsprogs => "e2fsprogs",
             ProjectId::Llvm => "llvm",
             ProjectId::BinutilsGdb => "binutils-gdb",
+            ProjectId::Viaduct => "viaduct",
         }
     }
 
@@ -156,7 +166,8 @@ impl ProjectId {
             | ProjectId::Zephyr
             | ProjectId::E2fsprogs
             | ProjectId::Llvm
-            | ProjectId::BinutilsGdb => false,
+            | ProjectId::BinutilsGdb
+            | ProjectId::Viaduct => false,
         }
     }
 
@@ -177,7 +188,8 @@ impl ProjectId {
             | ProjectId::Zephyr
             | ProjectId::E2fsprogs
             | ProjectId::Llvm
-            | ProjectId::BinutilsGdb => crate::authority::TrustedBots(&[]),
+            | ProjectId::BinutilsGdb
+            | ProjectId::Viaduct => crate::authority::TrustedBots(&[]),
         }
     }
 
@@ -193,6 +205,7 @@ impl ProjectId {
             ProjectId::E2fsprogs => "projects/e2fsprogs/mailing_lists.toml",
             ProjectId::Llvm => "projects/llvm/mailing_lists.toml",
             ProjectId::BinutilsGdb => "projects/binutils-gdb/mailing_lists.toml",
+            ProjectId::Viaduct => "projects/viaduct/mailing_lists.toml",
         }
     }
 
@@ -208,6 +221,7 @@ impl ProjectId {
             ProjectId::E2fsprogs => "projects/e2fsprogs/bugs_access.toml",
             ProjectId::Llvm => "projects/llvm/bugs_access.toml",
             ProjectId::BinutilsGdb => "projects/binutils-gdb/bugs_access.toml",
+            ProjectId::Viaduct => "projects/viaduct/bugs_access.toml",
         }
     }
 
@@ -250,6 +264,13 @@ impl ProjectId {
             ProjectId::BinutilsGdb => Upstream {
                 url: "https://sourceware.org/git/binutils-gdb.git",
                 seed: Seed::Mirror("https://github.com/gnutools/binutils-gdb.git"),
+            },
+            // The open-source mirror of `projects/viaduct/oss`. Reviews of a
+            // treehouse checkout run locally (`sashiko review`) and do not
+            // use this URL.
+            ProjectId::Viaduct => Upstream {
+                url: "https://github.com/airbnb/viaduct.git",
+                seed: Seed::None,
             },
         }
     }
@@ -300,6 +321,7 @@ impl FromStr for ProjectId {
             "e2fsprogs" => Ok(ProjectId::E2fsprogs),
             "llvm" => Ok(ProjectId::Llvm),
             "binutils-gdb" => Ok(ProjectId::BinutilsGdb),
+            "viaduct" => Ok(ProjectId::Viaduct),
             _ => Err(UnknownProject(s.to_string())),
         }
     }
@@ -342,6 +364,7 @@ impl ProjectId {
         ProjectId::E2fsprogs,
         ProjectId::Llvm,
         ProjectId::BinutilsGdb,
+        ProjectId::Viaduct,
     ];
 }
 
@@ -380,10 +403,11 @@ mod tests {
                 | ProjectId::Zephyr
                 | ProjectId::E2fsprogs
                 | ProjectId::Llvm
-                | ProjectId::BinutilsGdb => {}
+                | ProjectId::BinutilsGdb
+                | ProjectId::Viaduct => {}
             }
         }
-        assert_eq!(ProjectId::ALL.len(), 8);
+        assert_eq!(ProjectId::ALL.len(), 9);
     }
 
     #[test]
@@ -404,6 +428,7 @@ mod tests {
         assert_eq!(ProjectId::E2fsprogs.display_name(), "e2fsprogs");
         assert_eq!(ProjectId::Llvm.display_name(), "LLVM");
         assert_eq!(ProjectId::BinutilsGdb.display_name(), "binutils-gdb");
+        assert_eq!(ProjectId::Viaduct.display_name(), "Viaduct");
     }
 
     #[test]
@@ -434,6 +459,7 @@ mod tests {
         assert_eq!(ProjectId::from_str("  SASHIKO "), Ok(ProjectId::Sashiko));
         assert_eq!(ProjectId::from_str("QEMU"), Ok(ProjectId::Qemu));
         assert_eq!(ProjectId::from_str("Zephyr"), Ok(ProjectId::Zephyr));
+        assert_eq!(ProjectId::from_str("Viaduct"), Ok(ProjectId::Viaduct));
     }
 
     #[test]
@@ -475,6 +501,8 @@ mod tests {
         assert_eq!(holder.kind, ProjectId::Sashiko);
         let holder: Holder = toml::from_str("kind = \"binutils-gdb\"").unwrap();
         assert_eq!(holder.kind, ProjectId::BinutilsGdb);
+        let holder: Holder = toml::from_str("kind = \"viaduct\"").unwrap();
+        assert_eq!(holder.kind, ProjectId::Viaduct);
         assert!(toml::from_str::<Holder>("kind = \"freebsd\"").is_err());
     }
 }

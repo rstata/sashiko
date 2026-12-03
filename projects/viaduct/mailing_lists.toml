@@ -1,0 +1,13 @@
+# Per-mailing-list configuration for Viaduct (--project viaduct).
+# Viaduct changes go through pull requests on git.musta.ch/airbnb/treehouse
+# (and are mirrored to github.com/airbnb/viaduct by Copybara). This draft
+# covers local review only, so no list is tracked and nothing is mailed.
+
+[defaults]
+track = false
+embargo_hours = 0
+reply_to = []
+positive_review = "none"
+mute_all = true
+cc = []
+ignored_emails = []
